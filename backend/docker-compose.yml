@@ -1,0 +1,91 @@
+version: '3.8'
+
+services:
+  postgres:
+    image: postgis/postgis:15-3.3
+    container_name: siagaid-postgres
+    environment:
+      POSTGRES_DB: siagaid
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${DATABASE_PASSWORD:-secret}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - siagaid-network
+
+  api:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+    container_name: siagaid-api
+    environment:
+      DATABASE_HOST: postgres
+      DATABASE_PORT: 5432
+      DATABASE_NAME: siagaid
+      DATABASE_USER: postgres
+      DATABASE_PASSWORD: ${DATABASE_PASSWORD:-secret}
+      DATABASE_SSL_MODE: disable
+      BMKG_API_URL: ${BMKG_API_URL:-https://data.bmkg.go.id/DataMKG/TEWS/}
+      GEMINI_API_KEY: ${GEMINI_API_KEY}
+      FCM_CREDENTIALS_PATH: /app/firebase-credentials.json
+      API_PORT: 8080
+      JWT_SECRET: ${JWT_SECRET:-your-jwt-secret}
+      LOG_LEVEL: info
+      RATE_LIMIT_REQUESTS_PER_MINUTE: 100
+      RATE_LIMIT_ADMIN_REQUESTS_PER_MINUTE: 20
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./firebase-credentials.json:/app/firebase-credentials.json:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://localhost:8080/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    restart: unless-stopped
+    networks:
+      - siagaid-network
+
+  worker:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+    container_name: siagaid-worker
+    command: ["/app/worker"]
+    environment:
+      DATABASE_HOST: postgres
+      DATABASE_PORT: 5432
+      DATABASE_NAME: siagaid
+      DATABASE_USER: postgres
+      DATABASE_PASSWORD: ${DATABASE_PASSWORD:-secret}
+      DATABASE_SSL_MODE: disable
+      BMKG_API_URL: ${BMKG_API_URL:-https://data.bmkg.go.id/DataMKG/TEWS/}
+      BMKG_FETCH_INTERVAL: 60
+      GEMINI_API_KEY: ${GEMINI_API_KEY}
+      FCM_CREDENTIALS_PATH: /app/firebase-credentials.json
+      LOG_LEVEL: info
+    volumes:
+      - ./firebase-credentials.json:/app/firebase-credentials.json:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - siagaid-network
+
+volumes:
+  postgres_data:
+
+networks:
+  siagaid-network:
+    driver: bridge
